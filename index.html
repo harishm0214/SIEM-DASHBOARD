@@ -1138,7 +1138,6 @@
 </div>
 
 <!-- ═══ SCRIPTS ═══ -->
-<script src="chart.umd.js"></script>
 <script>
 // Clock
 function updateClock() {
@@ -1181,33 +1180,6 @@ function toggleFilter(btn, type) {
   btn.classList.add('on');
 }
 
-// Log stream
-const logData = [
-  ['14:32:01','ERR','SSHD','Failed password for root from 185.220.101.47 port 44832 ssh2'],
-  ['14:31:58','WARN','FAIL2BAN','Ban 185.220.101.47 — threshold 10 in 60s (jail: sshd)'],
-  ['14:31:44','ERR','SSHD','Failed password for admin from 185.220.101.47 port 44811 ssh2'],
-  ['14:30:22','INFO','SYSLOG','New connection from 192.168.1.15 to 192.168.1.1:80'],
-  ['14:29:11','OK','AUDITD','User john.doe executed sudo su — UID escalation logged'],
-  ['14:28:55','WARN','FW','DROP IN=eth0 SRC=91.108.4.200 DPT=22 PROTO=TCP'],
-  ['14:27:33','ERR','WINDOWS','4625 Account Logon Failure — unknown_user@WORKSTATION'],
-  ['14:26:10','INFO','CRON','Scheduled task executed: /usr/bin/nmap -sV 192.168.1.0/24'],
-  ['14:25:02','OK','WAZUH','Rule 5503 triggered: SSH brute force attempt detected'],
-  ['14:24:44','WARN','DNS','Unusual query: malicious-domain.xyz from 192.168.1.22'],
-  ['14:23:18','ERR','SSHD','Failed password for root from 45.227.255.11 port 51234'],
-  ['14:22:11','WARN','SYSLOG','unknown_user login from external IP 10.0.0.47 — SUSPICIOUS'],
-  ['14:21:05','OK','SYSLOG','john.doe logged in from 192.168.1.15 — session opened'],
-  ['14:20:33','INFO','FW','ACCEPT IN=eth0 SRC=192.168.1.10 DPT=443 PROTO=TCP'],
-  ['14:19:07','WARN','SSHD','Possible brute force: 15 failures in 30s from 212.83.44.188'],
-];
-
-function buildLogStream() {
-  const container = document.getElementById('log-stream');
-  container.innerHTML = logData.map(([t, lvl, src, msg]) => {
-    const cls = lvl==='ERR'?'log-type-err':lvl==='WARN'?'log-type-warn':lvl==='OK'?'log-type-ok':'log-type-info';
-    return `<div class="log-line"><span class="log-time">${t}</span><span class="${cls}">[${lvl}]</span><span style="color:var(--purple);font-family:var(--mono);font-size:11px;">${src}</span><span class="log-msg">${msg}</span></div>`;
-  }).join('');
-  document.getElementById('log-count').textContent = logData.length + ' ENTRIES';
-}
 
 // Heatmap
 function buildHeatmap() {
@@ -1226,25 +1198,35 @@ function buildHeatmap() {
 }
 
 // CHARTS
+
+let timelineChart;
+
 window.addEventListener('DOMContentLoaded', () => {
+
   buildHeatmap();
-  buildLogStream();
 
-  const hours = ['00','02','04','06','08','10','12','14','16','18','20','22'];
+  const ctx = document.getElementById('timelineChart');
 
-  // Timeline chart
-  new Chart(document.getElementById('timelineChart'), {
+  timelineChart = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: hours,
-      datasets: [
-        { label: 'Critical', data: [1,0,2,4,3,5,8,12,9,7,4,6], borderColor:'#ff4466', backgroundColor:'rgba(255,68,102,0.1)', tension:0.4, fill:true, borderWidth:1.5 },
-        { label: 'Warning', data: [4,2,6,9,11,14,20,27,22,18,12,15], borderColor:'#ffaa00', backgroundColor:'rgba(255,170,0,0.05)', tension:0.4, fill:true, borderWidth:1.5 },
-        { label: 'Info', data: [10,8,15,20,25,32,45,60,52,40,28,35], borderColor:'#00d4ff', backgroundColor:'rgba(0,212,255,0.05)', tension:0.4, fill:true, borderWidth:1.5 }
-      ]
+      labels: [],
+      datasets: [{
+        label: 'Alerts',
+        data: [],
+        borderColor: '#ff4466',
+        backgroundColor: 'rgba(255,68,102,0.1)',
+        tension: 0.4,
+        fill: true
+      }]
     },
-    options: { responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:{ticks:{color:'#556688',font:{size:10}},grid:{color:'rgba(30,45,71,0.5)'}},y:{ticks:{color:'#556688',font:{size:10}},grid:{color:'rgba(30,45,71,0.5)'}}}}
+    options: {
+      responsive: true,
+      maintainAspectRatio: false
+    }
   });
+
+
 
   // Donut chart
   new Chart(document.getElementById('donutChart'), {
@@ -1348,6 +1330,10 @@ window.addEventListener('DOMContentLoaded', () => {
     },
     options: { responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:{ticks:{color:'#556688',font:{size:10}},grid:{display:false}},y:{ticks:{color:'#556688'},grid:{color:'rgba(30,45,71,0.5)'}}}}
   });
+
+  fetchLogs();
+  setInterval(fetchLogs, 3000);
+
 });
 
 // Export (mock CSV)
@@ -1367,6 +1353,70 @@ function exportReport() {
   a.download = 'siem_report_' + new Date().toISOString().slice(0,10) + '.csv';
   a.click();
 }
+
+function updateCharts() {
+  if (!timelineChart) {
+    console.log("Chart not ready yet");
+    return;
+  }
+
+  const count = liveLogs.length;
+  const time = new Date().toLocaleTimeString();
+
+  timelineChart.data.labels.push(time);
+  timelineChart.data.datasets[0].data.push(count);
+
+  if (timelineChart.data.labels.length > 10) {
+    timelineChart.data.labels.shift();
+    timelineChart.data.datasets[0].data.shift();
+  }
+
+  timelineChart.update();
+}
+
+function updateMetrics() {
+  const critical = liveLogs.filter(l => l.severity === "CRITICAL").length;
+  const high = liveLogs.filter(l => l.severity === "HIGH").length;
+
+  document.getElementById("m-alerts").textContent = critical;
+  document.getElementById("m-bf").textContent = high;
+
+  const score = Math.max(100 - (critical * 10 + high * 5), 10);
+  document.getElementById("m-score").textContent = score;
+}
+
+let liveLogs = [];
+
+function fetchLogs() {
+  fetch("http://localhost:3000/logs")
+    .then(res => res.json())
+    .then(data => {
+      liveLogs = data;
+
+      const container = document.getElementById("log-stream");
+
+      container.innerHTML = data.map(log => {
+        let levelClass = "log-type-info";
+
+        if (log.severity === "CRITICAL") levelClass = "log-type-err";
+        else if (log.severity === "HIGH") levelClass = "log-type-warn";
+        else if (log.severity === "LOW") levelClass = "log-type-ok";
+
+        return `
+          <div class="log-line">
+            <span class="log-time">${log.time}</span>
+            <span class="${levelClass}">[${log.severity}]</span>
+            <span style="color:var(--purple)">${log.type}</span>
+            <span class="log-msg">${log.message}</span>
+          </div>
+        `;
+      }).join('');
+
+      updateMetrics();
+      updateCharts();
+    });
+}
+
 </script>
 </body>
 </html>
